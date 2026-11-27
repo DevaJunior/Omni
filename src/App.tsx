@@ -75,11 +75,12 @@ const App: React.FC = () => {
               </AdminRoute>
             </ProtectedRoute>
           }>
-            <Route path="dashboard" element={<AdminDashboard />} />
-            <Route path="institutions" element={<AdminInstitutions />} />
-            <Route path="labs" element={<AdminLabs />} />
-            <Route path="users" element={<AdminUsers />} />
-            <Route path="reports" element={<AdminReports />} />
+            <Route index element={<Navigate to="dashboard" replace />} />
+            <Route path="dashboard" element={<AdminRoute requiredModule="dashboard"><AdminDashboard /></AdminRoute>} />
+            <Route path="institutions" element={<AdminRoute requiredModule="institutions"><AdminInstitutions /></AdminRoute>} />
+            <Route path="labs" element={<AdminRoute requiredModule="labs"><AdminLabs /></AdminRoute>} />
+            <Route path="users" element={<AdminRoute requiredModule="users"><AdminUsers /></AdminRoute>} />
+            <Route path="reports" element={<AdminRoute requiredModule="reports"><AdminReports /></AdminRoute>} />
             {/* Outras rotas de admin virão aqui depois */}
           </Route>
 

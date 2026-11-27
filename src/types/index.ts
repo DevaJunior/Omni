@@ -1,3 +1,14 @@
+export type GovernanceRole = 'super_admin' | 'institutional_manager' | 'moderator';
+
+export type GovernanceModule = 'dashboard' | 'institutions' | 'labs' | 'users' | 'reports';
+
+export interface GovernanceAccess {
+  role: GovernanceRole;
+  modules?: GovernanceModule[];
+  grantedBy?: string;
+  grantedAt?: string;
+}
+
 export interface IUser {
   id: string;
   name: string;
@@ -7,6 +18,7 @@ export interface IUser {
   bio?: string;
   headline?: string;
   role?: string;
+  governance?: GovernanceAccess | null;
   github?: string;
   linkedin?: string;
   website?: string;
@@ -26,6 +38,9 @@ export interface IUser {
   }[];
   publicBookmarks?: boolean;
   blocked?: boolean;
+  blockedReason?: string;
+  blockedAt?: string;
+  blockedBy?: string;
 }
 
 export interface IInstitution {

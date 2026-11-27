@@ -1,7 +1,7 @@
 import { collection, getDocs, query, where, getCountFromServer, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore';
 import { db } from '../config/firebaseConfig';
 import { FIREBASE_ROUTES } from '../constants/firebaseRoutes';
-import type { IInstitution, IUser } from '../types';
+import type { GovernanceAccess, IInstitution, IUser } from '../types';
 import type { LabProfile } from '../types/lab';
 
 export interface AdminMetrics {
@@ -115,8 +115,49 @@ export const adminService = {
     await updateDoc(docRef, { role });
   },
 
-  async updateUserBlocked(id: string, blocked: boolean): Promise<void> {
+  async updateUserGovernance(id: string, governance: GovernanceAccess | null): Promise<void> {
     const docRef = doc(db, FIREBASE_ROUTES.USERS, id);
-    await updateDoc(docRef, { blocked });
+    if (governance) {
+      await updateDoc(docRef, {
+        role: 'admin',
+        governance,
+      });
+    } else {
+      await updateDoc(docRef, {
+        role: 'user',
+        governance: null,
+      });
+    }
+  },
+
+  async updateUserProfileAdmin(
+    id: string,
+    data: { name: string; headline?: string; department?: string; location?: string }
+  ): Promise<void> {
+    const docRef = doc(db, FIREBASE_ROUTES.USERS, id);
+    await updateDoc(docRef, data);
+  },
+
+  async updateUserBlocked(
+    id: string,
+    blocked: boolean,
+    meta?: { blockedReason?: string; blockedBy?: string }
+  ): Promise<void> {
+    const docRef = doc(db, FIREBASE_ROUTES.USERS, id);
+    if (blocked) {
+      await updateDoc(docRef, {
+        blocked: true,
+        blockedReason: meta?.blockedReason || '',
+        blockedBy: meta?.blockedBy || '',
+        blockedAt: new Date().toISOString(),
+      });
+    } else {
+      await updateDoc(docRef, {
+        blocked: false,
+        blockedReason: '',
+        blockedBy: '',
+        blockedAt: '',
+      });
+    }
   }
 };
