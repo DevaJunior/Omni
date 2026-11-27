@@ -25,14 +25,19 @@ export interface IUser {
     role: string;
   }[];
   publicBookmarks?: boolean;
+  blocked?: boolean;
 }
 
 export interface IInstitution {
   id: string;
   name: string;
+  acronym?: string;
+  campus?: string;
+  location?: string;
+  website?: string;
   domain: string;
   leaderId?: string;
   logo?: string;
-  plan: 'free' | 'premium' | 'enterprise';
+  plan: 'free' | 'pro' | 'premium' | 'enterprise';
   createdAt: string;
 }

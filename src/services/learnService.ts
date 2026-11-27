@@ -145,8 +145,12 @@ export const learnService = {
   /**
    * Atualiza o status de uma denúncia
    */
-  async updateReportStatus(id: string, status: 'pending' | 'resolved'): Promise<void> {
+  async updateReportStatus(
+    id: string,
+    status: 'pending' | 'resolved',
+    extra?: { resolvedBy?: string; resolvedAt?: string; resolutionNote?: string }
+  ): Promise<void> {
     const reportRef = doc(db, 'reports', id);
-    await updateDoc(reportRef, { status });
+    await updateDoc(reportRef, { status, ...(extra || {}) });
   }
 };

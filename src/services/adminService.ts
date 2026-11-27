@@ -98,7 +98,11 @@ export const adminService = {
 
   async updateLabStatus(id: string, status: 'pending' | 'approved' | 'rejected'): Promise<void> {
     const docRef = doc(db, 'labs', id);
-    await updateDoc(docRef, { status });
+    const payload: Record<string, string> = { status };
+    if (status === 'approved') {
+      payload.approvedAt = new Date().toISOString();
+    }
+    await updateDoc(docRef, payload);
   },
 
   async getUsers(): Promise<IUser[]> {
@@ -109,5 +113,10 @@ export const adminService = {
   async updateUserRole(id: string, role: string): Promise<void> {
     const docRef = doc(db, FIREBASE_ROUTES.USERS, id);
     await updateDoc(docRef, { role });
+  },
+
+  async updateUserBlocked(id: string, blocked: boolean): Promise<void> {
+    const docRef = doc(db, FIREBASE_ROUTES.USERS, id);
+    await updateDoc(docRef, { blocked });
   }
 };
