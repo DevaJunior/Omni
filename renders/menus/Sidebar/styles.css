@@ -164,6 +164,28 @@
   color: #ffffff;
 }
 
+.sidebar-group-governance {
+  padding-top: 16px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.sidebar-menu .sidebar-item.sidebar-item-governance {
+  background: #f5f7ff;
+  color: #4f46e5;
+  font-weight: 600;
+  border: 1px solid #e0e7ff;
+}
+
+.sidebar-menu .sidebar-item.sidebar-item-governance svg {
+  color: #4f46e5;
+}
+
+.sidebar-menu .sidebar-item.sidebar-item-governance:hover {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  color: #4338ca;
+}
+
 /* --- Footer --- */
 .sidebar-footer {
   display: flex;

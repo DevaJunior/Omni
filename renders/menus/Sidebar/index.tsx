@@ -1,8 +1,13 @@
 import React, { useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Users, BookOpen, FileText, Beaker, Settings, LogOut, LayoutGrid, HelpCircle } from 'lucide-react';
+import { Users, BookOpen, FileText, Beaker, Settings, LogOut, LayoutGrid, HelpCircle, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../../src/contexts/AuthContext';
 import { handleImageError, DEFAULT_IMAGES } from '../../../src/utils/imageUtils';
+import {
+  getEffectiveGovernanceRole,
+  GOVERNANCE_ROLE_META,
+  hasGovernanceAccess,
+} from '../../../src/utils/governanceUtils';
 import './styles.css';
 
 interface SidebarProps {
@@ -43,6 +48,11 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   };
 
   const userPhoto = userProfile?.avatar || currentUser.photoURL || `https://ui-avatars.com/api/?name=${encodeURIComponent(userProfile?.name || currentUser.displayName || 'User')}&background=random`;
+  const canAccessGovernance = hasGovernanceAccess(userProfile);
+  const effectiveGovRole = getEffectiveGovernanceRole(userProfile);
+  const displayRole = effectiveGovRole
+    ? GOVERNANCE_ROLE_META[effectiveGovRole].label
+    : userProfile?.role || 'Pesquisador';
 
   return (
     <>
@@ -59,7 +69,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
           />
           <div className="sidebar-user-info">
             <strong>{userProfile?.name || currentUser.displayName || 'Usuário'}</strong>
-            <span>{userProfile?.role || 'Pesquisador'}</span>
+            <span>{displayRole}</span>
           </div>
         </div>
 
@@ -92,6 +102,19 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
               <FileText size={20} /> Articles
             </button>
           </div>
+
+          {canAccessGovernance && (
+            <div className="sidebar-group sidebar-group-governance">
+              <span className="sidebar-group-title">GOVERNANÇA</span>
+              <button
+                onClick={() => { onClose(); navigate('/admin/dashboard'); }}
+                className={`sidebar-item sidebar-item-governance ${isActive('/admin')}`}
+              >
+                <ShieldCheck size={20} />
+                <span>Omni Governance</span>
+              </button>
+            </div>
+          )}
 
         </div>
 
