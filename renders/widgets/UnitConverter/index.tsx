@@ -1,12 +1,19 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Scale, Info, ArrowRightLeft, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Scale, Info, ArrowRightLeft, RefreshCw, AlertCircle, AlertTriangle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import './styles.css';
 import Footer from '../../menus/Footer';
+import {
+  formatScientificValue,
+  parseScientificNumber,
+  sanitizeNumericInput,
+  validateNonNegativeQuantity,
+  validatePressure,
+  validateTemperature,
+} from '../../../src/utils/labValidation';
 
 type Category = 'mass' | 'volume' | 'temperature' | 'pressure';
 
-// Dicionário de unidades e fatores de conversão (Baseados em uma unidade central)
 const UNITS = {
   mass: {
     base: 'g',
@@ -40,7 +47,6 @@ const UNITS = {
     ]
   },
   temperature: {
-    // Temperatura não usa fator multiplicativo simples, requer fórmula
     options: [
       { id: 'c', label: 'Celsius (°C)' },
       { id: 'f', label: 'Fahrenheit (°F)' },
@@ -57,6 +63,10 @@ const UnitConverter: React.FC = () => {
   const [fromUnit, setFromUnit] = useState<string>('g');
   const [toUnit, setToUnit] = useState<string>('mg');
   const [result, setResult] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [warningMsg, setWarningMsg] = useState<string | null>(null);
+
+  const allowNegative = category === 'temperature' || category === 'pressure';
 
   // Atualiza as unidades padrão quando a categoria muda
   useEffect(() => {
@@ -64,68 +74,107 @@ const UnitConverter: React.FC = () => {
     setFromUnit(opts[0].id);
     setToUnit(opts[1]?.id || opts[0].id);
     setResult(null);
+    setErrorMsg(null);
+    setWarningMsg(null);
   }, [category]);
 
   const convertTemperature = (val: number, from: string, to: string): number => {
     if (from === to) return val;
     let celsius = val;
 
-    // Converte de 'from' para Celsius
     if (from === 'f') celsius = (val - 32) * 5 / 9;
     if (from === 'k') celsius = val - 273.15;
 
-    // Converte de Celsius para 'to'
     if (to === 'f') return (celsius * 9 / 5) + 32;
     if (to === 'k') return celsius + 273.15;
 
-    return celsius; // to === 'c'
+    return celsius;
   };
 
-  const handleCalculate = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
+  const handleCalculate = () => {
+    setErrorMsg(null);
+    setWarningMsg(null);
 
-    const val = parseFloat(inputValue);
-    if (isNaN(val)) {
-      setResult("Insira um número válido.");
+    const trimmed = inputValue.trim();
+    if (!trimmed || trimmed === '-' || trimmed === '.' || trimmed === ',' || trimmed === '-.' || trimmed === '-,') {
+      setResult(null);
+      return;
+    }
+
+    const val = parseScientificNumber(trimmed);
+    if (val === null) {
+      setResult(null);
+      setErrorMsg('Insira um número válido.');
       return;
     }
 
     if (category === 'temperature') {
+      const tempCheck = validateTemperature(val, fromUnit as 'c' | 'f' | 'k');
+      if (!tempCheck.valid) {
+        setResult(null);
+        setErrorMsg(tempCheck.error!);
+        return;
+      }
       const res = convertTemperature(val, fromUnit, toUnit);
-      setResult(res.toFixed(4).replace(/\.0000$/, ''));
+      setResult(formatScientificValue(res, 4));
       return;
     }
 
-    // Lógica para Massa, Volume e Pressão (Fator multiplicativo)
+    if (category === 'mass' || category === 'volume') {
+      const label = category === 'mass' ? 'Massa' : 'Volume';
+      const check = validateNonNegativeQuantity(val, label, { strictPositive: false });
+      if (!check.valid) {
+        setResult(null);
+        setErrorMsg(check.error!);
+        return;
+      }
+    }
+
+    if (category === 'pressure') {
+      const pCheck = validatePressure(val);
+      if (!pCheck.valid) {
+        setResult(null);
+        setErrorMsg(pCheck.error!);
+        return;
+      }
+      if (pCheck.warning) {
+        setWarningMsg(pCheck.warning);
+      }
+    }
+
     const categoryData = UNITS[category];
     const fromDef = categoryData.options.find(o => o.id === fromUnit);
     const toDef = categoryData.options.find(o => o.id === toUnit);
 
     if (fromDef && toDef) {
-      // Converte para a base e depois para o destino
       const valueInBase = val * fromDef.factor;
       const finalValue = valueInBase / toDef.factor;
-
-      // Formatação bonita para evitar 0.0000 ou números científicos feios quando possível
-      let formattedResult = finalValue.toFixed(6).replace(/\.?0+$/, '');
-      if (finalValue < 0.000001 && finalValue > 0) {
-        formattedResult = finalValue.toExponential(4);
+      if (!Number.isFinite(finalValue)) {
+        setResult(null);
+        setErrorMsg('Resultado fora dos limites numéricos suportados.');
+        return;
       }
-
-      setResult(formattedResult);
+      setResult(formatScientificValue(finalValue, 6));
     }
   };
 
-  // Calcula automaticamente quando os valores mudam
   useEffect(() => {
-    if (inputValue) handleCalculate();
+    handleCalculate();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inputValue, fromUnit, toUnit]);
+  }, [inputValue, fromUnit, toUnit, category]);
 
   const handleSwap = () => {
     const temp = fromUnit;
     setFromUnit(toUnit);
     setToUnit(temp);
+  };
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const sanitized = sanitizeNumericInput(e.target.value, {
+      allowNegative,
+      allowDecimal: true,
+    });
+    setInputValue(sanitized);
   };
 
   return (
@@ -174,11 +223,11 @@ const UnitConverter: React.FC = () => {
                     <label>Converter de</label>
                     <div className="converter-input-wrapper">
                       <input
-                        type="number"
-                        step="any"
+                        type="text"
+                        inputMode="decimal"
                         value={inputValue}
-                        onChange={(e) => setInputValue(e.target.value)}
-                        placeholder="0.0"
+                        onChange={handleInputChange}
+                        placeholder={category === 'temperature' ? 'Ex: -80' : '0.0'}
                       />
                       <select value={fromUnit} onChange={(e) => setFromUnit(e.target.value)}>
                         {UNITS[category].options.map(opt => (
@@ -190,7 +239,7 @@ const UnitConverter: React.FC = () => {
 
                   {/* Botão de Inverter */}
                   <div className="converter-swap-row">
-                    <button className="converter-btn-swap" onClick={handleSwap} title="Inverter unidades">
+                    <button type="button" className="converter-btn-swap" onClick={handleSwap} title="Inverter unidades">
                       <ArrowRightLeft size={20} />
                     </button>
                   </div>
@@ -200,7 +249,7 @@ const UnitConverter: React.FC = () => {
                     <label>Para</label>
                     <div className="converter-input-wrapper result-wrapper">
                       <div className="converter-result-display">
-                        {result !== null ? result : '0.0'}
+                        {result !== null ? result : '—'}
                       </div>
                       <select value={toUnit} onChange={(e) => setToUnit(e.target.value)}>
                         {UNITS[category].options.map(opt => (
@@ -212,8 +261,31 @@ const UnitConverter: React.FC = () => {
 
                 </div>
 
+                {errorMsg && (
+                  <div className="tool-feedback-banner is-error" role="alert">
+                    <AlertCircle size={18} />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                {warningMsg && (
+                  <div className="tool-feedback-banner is-warning" role="status">
+                    <AlertTriangle size={18} />
+                    <span>{warningMsg}</span>
+                  </div>
+                )}
+
                 <div className="tool-actions" style={{ marginTop: '2rem' }}>
-                  <button type="button" className="tool-btn-secondary" onClick={() => setInputValue('')}>
+                  <button
+                    type="button"
+                    className="tool-btn-secondary"
+                    onClick={() => {
+                      setInputValue('');
+                      setResult(null);
+                      setErrorMsg(null);
+                      setWarningMsg(null);
+                    }}
+                  >
                     <RefreshCw size={18} /> Limpar Valor
                   </button>
                 </div>
@@ -225,13 +297,14 @@ const UnitConverter: React.FC = () => {
             <aside className="tool-sidebar-panel">
               <div className="tool-info-card">
                 <h3><Info size={18} /> Dicas de Uso</h3>
-                <p>O Conversor Universal detecta automaticamente as mudanças numéricas e atualiza o resultado em tempo real.</p>
+                <p>O Conversor Universal valida o domínio físico de cada grandeza e atualiza o resultado em tempo real.</p>
                 <div className="tool-formula-box formula-indigo">
                   <ArrowRightLeft size={24} style={{ margin: '0 auto' }} />
                 </div>
                 <ul className="tool-info-list">
-                  <li><strong>Sistema Internacional:</strong> Priorize sempre o uso do SI (kg, L, K, Pa) em publicações oficiais.</li>
-                  <li><strong>Precisão:</strong> Os resultados são calculados com alta precisão e formatados automaticamente para notação científica em casos de medidas extremas (ex: kg para µL).</li>
+                  <li><strong>Temperaturas Negativas:</strong> Aceitas normalmente em °C (≥ -273,15) e °F (≥ -459,67), respeitando o zero absoluto (0 K).</li>
+                  <li><strong>Pressão:</strong> Valores negativos são permitidos como pressão manométrica/vácuo relativo, com aviso informativo.</li>
+                  <li><strong>Massa e Volume:</strong> Estritamente não-negativos (≥ 0).</li>
                 </ul>
               </div>
             </aside>

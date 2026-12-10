@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Timer, Play, Pause, RotateCcw, Trash2, Plus, BellRing, Info } from 'lucide-react';
+import { ArrowLeft, Timer, Play, Pause, RotateCcw, Trash2, Plus, BellRing, Info, AlertCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import './styles.css';
 import Footer from '../../menus/Footer';
+import { clamp, sanitizeNumericInput } from '../../../src/utils/labValidation';
 
-// Tipagem de cada cronômetro individual
 type TimerItem = {
   id: string;
   name: string;
@@ -17,23 +17,19 @@ type TimerItem = {
 const LabTimer: React.FC = () => {
   const navigate = useNavigate();
 
-  // Estado para a lista de cronômetros
   const [timers, setTimers] = useState<TimerItem[]>([]);
-
-  // Estados para o formulário de "Novo Cronômetro"
   const [newName, setNewName] = useState('');
   const [newHours, setNewHours] = useState('');
   const [newMinutes, setNewMinutes] = useState('');
   const [newSeconds, setNewSeconds] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Efeito principal: O "Coração" do relógio que bate a cada segundo
   useEffect(() => {
     const interval = setInterval(() => {
       setTimers(prevTimers =>
         prevTimers.map(timer => {
           if (timer.isRunning && timer.remainingSeconds > 0) {
             const nextRemaining = timer.remainingSeconds - 1;
-            // Se chegou a zero neste exato momento
             if (nextRemaining === 0) {
               return { ...timer, remainingSeconds: 0, isRunning: false, isFinished: true };
             }
@@ -47,40 +43,54 @@ const LabTimer: React.FC = () => {
     return () => clearInterval(interval);
   }, []);
 
-  // Formata os segundos totais para HH:MM:SS
   const formatTime = (totalSeconds: number) => {
-    const h = Math.floor(totalSeconds / 3600);
-    const m = Math.floor((totalSeconds % 3600) / 60);
-    const s = totalSeconds % 60;
+    const safe = Math.max(0, Math.floor(totalSeconds));
+    const h = Math.floor(safe / 3600);
+    const m = Math.floor((safe % 3600) / 60);
+    const s = safe % 60;
 
-    // Esconde a hora se for 0 para ficar mais limpo, mas mantém se for > 0
     if (h > 0) {
       return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
     }
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  // Calcula o progresso (0 a 100%) para a barra visual
   const calculateProgress = (remaining: number, total: number) => {
-    if (total === 0) return 0;
-    return ((total - remaining) / total) * 100;
+    if (total <= 0) return 0;
+    return clamp(((total - remaining) / total) * 100, 0, 100);
   };
 
-  // Adicionar um novo cronômetro
+  const handleTimePartChange = (setter: (v: string) => void, max: number) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const digits = sanitizeNumericInput(e.target.value, { allowNegative: false, allowDecimal: false });
+    if (!digits) {
+      setter('');
+      setErrorMsg(null);
+      return;
+    }
+    const parsed = parseInt(digits, 10);
+    if (Number.isNaN(parsed)) return;
+    setter(String(clamp(parsed, 0, max)));
+    if (errorMsg) setErrorMsg(null);
+  };
+
   const handleAddTimer = (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
 
-    const h = parseInt(newHours || '0', 10);
-    const m = parseInt(newMinutes || '0', 10);
-    const s = parseInt(newSeconds || '0', 10);
+    const h = clamp(parseInt(newHours || '0', 10) || 0, 0, 99);
+    const m = clamp(parseInt(newMinutes || '0', 10) || 0, 0, 59);
+    const s = clamp(parseInt(newSeconds || '0', 10) || 0, 0, 59);
 
     const totalSeconds = (h * 3600) + (m * 60) + s;
 
-    if (totalSeconds <= 0) return;
+    if (totalSeconds <= 0) {
+      setErrorMsg('Defina uma duração maior que 00:00:00 antes de adicionar o cronômetro.');
+      return;
+    }
 
     const newTimer: TimerItem = {
       id: Date.now().toString(),
-      name: newName.trim() || `Timer ${timers.length + 1}`,
+      name: newName.trim().slice(0, 60) || `Timer ${timers.length + 1}`,
       initialSeconds: totalSeconds,
       remainingSeconds: totalSeconds,
       isRunning: false,
@@ -88,15 +98,12 @@ const LabTimer: React.FC = () => {
     };
 
     setTimers([...timers, newTimer]);
-
-    // Limpa o formulário
     setNewName('');
     setNewHours('');
     setNewMinutes('');
     setNewSeconds('');
   };
 
-  // Controles Individuais
   const toggleTimer = (id: string) => {
     setTimers(timers.map(t => {
       if (t.id === id && !t.isFinished) {
@@ -146,11 +153,12 @@ const LabTimer: React.FC = () => {
               <div className="tool-card-content">
 
                 {/* Formulário de Adição */}
-                <form className="timer-add-form" onSubmit={handleAddTimer}>
+                <form className="timer-add-form" onSubmit={handleAddTimer} noValidate>
                   <div className="timer-input-name">
                     <label>Rótulo (Ex: PCR Amostra A)</label>
                     <input
                       type="text"
+                      maxLength={60}
                       placeholder="Nome do processo..."
                       value={newName}
                       onChange={(e) => setNewName(e.target.value)}
@@ -160,23 +168,51 @@ const LabTimer: React.FC = () => {
                   <div className="timer-input-time-group">
                     <div className="timer-time-box">
                       <label>Horas</label>
-                      <input type="number" min="0" max="99" value={newHours} onChange={(e) => setNewHours(e.target.value)} placeholder="00" />
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={2}
+                        value={newHours}
+                        onChange={handleTimePartChange(setNewHours, 99)}
+                        placeholder="00"
+                      />
                     </div>
                     <span className="time-separator">:</span>
                     <div className="timer-time-box">
                       <label>Min</label>
-                      <input type="number" min="0" max="59" value={newMinutes} onChange={(e) => setNewMinutes(e.target.value)} placeholder="00" />
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={2}
+                        value={newMinutes}
+                        onChange={handleTimePartChange(setNewMinutes, 59)}
+                        placeholder="00"
+                      />
                     </div>
                     <span className="time-separator">:</span>
                     <div className="timer-time-box">
                       <label>Seg</label>
-                      <input type="number" min="0" max="59" value={newSeconds} onChange={(e) => setNewSeconds(e.target.value)} placeholder="00" />
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={2}
+                        value={newSeconds}
+                        onChange={handleTimePartChange(setNewSeconds, 59)}
+                        placeholder="00"
+                      />
                     </div>
-                    <button type="submit" className="tool-btn-primary btn-amber btn-add-timer">
+                    <button type="submit" className="tool-btn-primary btn-amber btn-add-timer" title="Adicionar cronômetro">
                       <Plus size={20} />
                     </button>
                   </div>
                 </form>
+
+                {errorMsg && (
+                  <div className="tool-feedback-banner is-error" role="alert">
+                    <AlertCircle size={18} />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
 
                 <hr className="timer-divider" />
 
@@ -202,7 +238,6 @@ const LabTimer: React.FC = () => {
                             {formatTime(timer.remainingSeconds)}
                           </div>
 
-                          {/* Barra de Progresso */}
                           <div className="timer-progress-bar-bg">
                             <div
                               className="timer-progress-bar-fill"
@@ -244,7 +279,7 @@ const LabTimer: React.FC = () => {
                 <p>Configure múltiplos cronômetros para acompanhar processos paralelos na sua bancada sem depender de aparelhos externos.</p>
                 <ul className="tool-info-list timer-tips">
                   <li><strong>1. Nomeie:</strong> Dê um nome claro (ex: "Centrífuga 1").</li>
-                  <li><strong>2. Configure:</strong> Insira horas, minutos e segundos.</li>
+                  <li><strong>2. Configure:</strong> Insira horas (0–99), minutos (0–59) e segundos (0–59).</li>
                   <li><strong>3. Inicie:</strong> Adicione à lista e clique no ícone de Play (<Play size={14} />).</li>
                 </ul>
                 <div className="info-alert alert-amber">

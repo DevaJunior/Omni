@@ -1,8 +1,14 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Beaker, Info, RefreshCw, Droplet } from 'lucide-react';
+import { ArrowLeft, Beaker, Info, RefreshCw, Droplet, AlertCircle, AlertTriangle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import './styles.css';
 import Footer from './../../menus/Footer/index';
+import {
+  formatScientificValue,
+  parseScientificNumber,
+  sanitizeNumericInput,
+  validateNonNegativeQuantity,
+} from '../../../src/utils/labValidation';
 
 type CalcTarget = 'c1' | 'v1' | 'c2' | 'v2';
 
@@ -15,39 +21,75 @@ const DilutionCalc: React.FC = () => {
   const [c2, setC2] = useState('');
   const [v2, setV2] = useState('');
   const [result, setResult] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [warningMsg, setWarningMsg] = useState<string | null>(null);
+
+  const handlePositiveChange = (setter: (val: string) => void) => (val: string) => {
+    setter(sanitizeNumericInput(val, { allowNegative: false, allowDecimal: true }));
+    if (errorMsg) setErrorMsg(null);
+  };
 
   const handleCalculate = (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
+    setWarningMsg(null);
+    setResult(null);
 
-    const valC1 = parseFloat(c1);
-    const valV1 = parseFloat(v1);
-    const valC2 = parseFloat(c2);
-    const valV2 = parseFloat(v2);
+    const valC1 = parseScientificNumber(c1);
+    const valV1 = parseScientificNumber(v1);
+    const valC2 = parseScientificNumber(c2);
+    const valV2 = parseScientificNumber(v2);
 
-    try {
-      if (target === 'c1' && valV1 && valC2 && valV2) {
-        // C1 = (C2 * V2) / V1
-        const calc = (valC2 * valV2) / valV1;
-        setResult(`C1 = ${calc.toFixed(4)}`);
-      } else if (target === 'v1' && valC1 && valC2 && valV2) {
-        // V1 = (C2 * V2) / C1
-        const calc = (valC2 * valV2) / valC1;
-        setResult(`V1 = ${calc.toFixed(4)}`);
-      } else if (target === 'c2' && valC1 && valV1 && valV2) {
-        // C2 = (C1 * V1) / V2
-        const calc = (valC1 * valV1) / valV2;
-        setResult(`C2 = ${calc.toFixed(4)}`);
-      } else if (target === 'v2' && valC1 && valV1 && valC2) {
-        // V2 = (C1 * V1) / C2
-        const calc = (valC1 * valV1) / valC2;
-        setResult(`V2 = ${calc.toFixed(4)}`);
-      } else {
-        setResult("Preencha todos os campos requeridos.");
+    const checks: { needed: boolean; val: number | null; label: string }[] = [
+      { needed: target !== 'c1', val: valC1, label: 'Concentração Inicial (C1)' },
+      { needed: target !== 'v1', val: valV1, label: 'Volume Inicial (V1)' },
+      { needed: target !== 'c2', val: valC2, label: 'Concentração Final (C2)' },
+      { needed: target !== 'v2', val: valV2, label: 'Volume Final (V2)' },
+    ];
+
+    for (const item of checks) {
+      if (!item.needed) continue;
+      const check = validateNonNegativeQuantity(item.val, item.label, { strictPositive: true });
+      if (!check.valid) {
+        setErrorMsg(check.error!);
+        return;
       }
-    } catch (error) {
-      console.log("Erro no cálculo:", error);
-      setResult("Erro no cálculo. Verifique os valores.");
     }
+
+    let calc = 0;
+    let finalC1 = valC1 ?? 0;
+    let finalV1 = valV1 ?? 0;
+    let finalC2 = valC2 ?? 0;
+    let finalV2 = valV2 ?? 0;
+
+    if (target === 'c1') {
+      calc = (valC2! * valV2!) / valV1!;
+      finalC1 = calc;
+    } else if (target === 'v1') {
+      calc = (valC2! * valV2!) / valC1!;
+      finalV1 = calc;
+    } else if (target === 'c2') {
+      calc = (valC1! * valV1!) / valV2!;
+      finalC2 = calc;
+    } else {
+      calc = (valC1! * valV1!) / valC2!;
+      finalV2 = calc;
+    }
+
+    if (!Number.isFinite(calc)) {
+      setErrorMsg('Resultado fora dos limites numéricos suportados.');
+      return;
+    }
+
+    // Aviso científico: em uma diluição simples, C2 ≤ C1 e V1 ≤ V2
+    if (finalC2 > finalC1 || finalV1 > finalV2) {
+      setWarningMsg(
+        'Atenção física: a concentração final (C₂) supera a estoque (C₁) ou o volume de estoque (V₁) excede o volume final (V₂). Esse cenário caracteriza concentração/evaporação, não uma diluição simples.'
+      );
+    }
+
+    const prefix = target.toUpperCase();
+    setResult(`${prefix} = ${formatScientificValue(calc, 4)}`);
   };
 
   const handleClear = () => {
@@ -56,17 +98,25 @@ const DilutionCalc: React.FC = () => {
     setC2('');
     setV2('');
     setResult(null);
+    setErrorMsg(null);
+    setWarningMsg(null);
   };
 
-  const renderInput = (label: string, symbol: string, value: string, setter: (val: string) => void, unitType: 'conc' | 'vol') => (
+  const renderInput = (
+    label: string,
+    symbol: string,
+    value: string,
+    setter: (val: string) => void,
+    unitType: 'conc' | 'vol'
+  ) => (
     <div className="tool-input-group">
       <label>{label} ({symbol})</label>
       <div className="tool-input-wrapper">
         <input
-          type="number"
-          step="any"
+          type="text"
+          inputMode="decimal"
           value={value}
-          onChange={(e) => setter(e.target.value)}
+          onChange={(e) => handlePositiveChange(setter)(e.target.value)}
           required
           placeholder="Ex: 10"
         />
@@ -122,7 +172,7 @@ const DilutionCalc: React.FC = () => {
                   </div>
                 </div>
 
-                <form className="tool-form" onSubmit={handleCalculate}>
+                <form className="tool-form" onSubmit={handleCalculate} noValidate>
 
                   <div className="form-row-split">
                     {target !== 'c1' && renderInput("Concentração Inicial", "C1", c1, setC1, "conc")}
@@ -143,6 +193,20 @@ const DilutionCalc: React.FC = () => {
                     </button>
                   </div>
                 </form>
+
+                {errorMsg && (
+                  <div className="tool-feedback-banner is-error" role="alert">
+                    <AlertCircle size={18} />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                {warningMsg && (
+                  <div className="tool-feedback-banner is-warning" role="status">
+                    <AlertTriangle size={18} />
+                    <span>{warningMsg}</span>
+                  </div>
+                )}
 
                 {result && (
                   <div className="tool-result-box result-green">
@@ -166,14 +230,14 @@ const DilutionCalc: React.FC = () => {
                   <strong>C₁ × V₁ = C₂ × V₂</strong>
                 </div>
                 <ul className="tool-info-list">
-                  <li><strong>C₁:</strong> Concentração da solução estoque</li>
-                  <li><strong>V₁:</strong> Volume a ser retirado do estoque</li>
-                  <li><strong>C₂:</strong> Concentração desejada na nova solução</li>
-                  <li><strong>V₂:</strong> Volume final da nova solução</li>
+                  <li><strong>C₁:</strong> Concentração da solução estoque (&gt; 0)</li>
+                  <li><strong>V₁:</strong> Volume a ser retirado do estoque (&gt; 0)</li>
+                  <li><strong>C₂:</strong> Concentração desejada na nova solução (&gt; 0)</li>
+                  <li><strong>V₂:</strong> Volume final da nova solução (&gt; 0)</li>
                 </ul>
                 <div className="info-alert">
                   <Droplet size={16} />
-                  <small>As unidades de concentração (U.C.) e volume (U.V.) devem ser iguais nos dois lados da equação.</small>
+                  <small>As unidades de concentração (U.C.) e volume (U.V.) devem ser iguais nos dois lados da equação, com C₂ ≤ C₁ em diluições.</small>
                 </div>
               </div>
             </aside>

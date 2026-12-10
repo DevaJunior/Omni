@@ -1,7 +1,13 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Calculator, Info, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Calculator, Info, RefreshCw, AlertCircle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import Footer from '../../../renders/menus/Footer';
+import {
+  formatScientificValue,
+  parseScientificNumber,
+  sanitizeNumericInput,
+  validateNonNegativeQuantity,
+} from '../../../src/utils/labValidation';
 import './styles.css';
 
 type CalcMode = 'mass' | 'volume' | 'concentration';
@@ -15,34 +21,62 @@ const MolarityCalc: React.FC = () => {
   const [molarMass, setMolarMass] = useState('');
   const [concentration, setConcentration] = useState('');
   const [result, setResult] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handlePositiveInput = (setter: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    setter(sanitizeNumericInput(e.target.value, { allowNegative: false, allowDecimal: true }));
+    if (errorMsg) setErrorMsg(null);
+  };
 
   const handleCalculate = (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
+    setResult(null);
 
-    const m = parseFloat(mass);
-    const v = parseFloat(volume);
-    const mm = parseFloat(molarMass);
-    const c = parseFloat(concentration);
+    const m = parseScientificNumber(mass);
+    const v = parseScientificNumber(volume);
+    const mm = parseScientificNumber(molarMass);
+    const c = parseScientificNumber(concentration);
 
-    try {
-      if (mode === 'mass' && c && v && mm) {
-        // m = C * V * MM
-        const calcMass = c * v * mm;
-        setResult(`${calcMass.toFixed(4)} g`);
-      } else if (mode === 'volume' && m && c && mm) {
-        // V = m / (C * MM)
-        const calcVol = m / (c * mm);
-        setResult(`${calcVol.toFixed(4)} L`);
-      } else if (mode === 'concentration' && m && v && mm) {
-        // C = m / (MM * V)
-        const calcConc = m / (mm * v);
-        setResult(`${calcConc.toFixed(4)} mol/L`);
-      } else {
-        setResult("Preencha todos os campos corretamente.");
+    const mmCheck = validateNonNegativeQuantity(mm, 'Massa Molar (MM)', { strictPositive: true });
+    if (!mmCheck.valid) {
+      setErrorMsg(mmCheck.error || 'Massa Molar inválida.');
+      return;
+    }
+
+    if (mode === 'mass') {
+      const cCheck = validateNonNegativeQuantity(c, 'Concentração Molar (C)', { strictPositive: true });
+      if (!cCheck.valid) return setErrorMsg(cCheck.error!);
+      const vCheck = validateNonNegativeQuantity(v, 'Volume da Solução (V)', { strictPositive: true });
+      if (!vCheck.valid) return setErrorMsg(vCheck.error!);
+
+      const calcMass = c! * v! * mm!;
+      if (!Number.isFinite(calcMass)) {
+        return setErrorMsg('Resultado fora dos limites numéricos suportados.');
       }
-    } catch (error) {
-      console.log("Erro no cálculo:", error);
-      setResult("Erro no cálculo. Verifique os valores.");
+      setResult(`${formatScientificValue(calcMass, 4)} g`);
+    } else if (mode === 'volume') {
+      const mCheck = validateNonNegativeQuantity(m, 'Massa do Soluto (m)', { strictPositive: true });
+      if (!mCheck.valid) return setErrorMsg(mCheck.error!);
+      const cCheck = validateNonNegativeQuantity(c, 'Concentração Molar (C)', { strictPositive: true });
+      if (!cCheck.valid) return setErrorMsg(cCheck.error!);
+
+      const calcVol = m! / (c! * mm!);
+      if (!Number.isFinite(calcVol)) {
+        return setErrorMsg('Resultado fora dos limites numéricos suportados.');
+      }
+      setResult(`${formatScientificValue(calcVol, 4)} L`);
+    } else {
+      const mCheck = validateNonNegativeQuantity(m, 'Massa do Soluto (m)', { strictPositive: true });
+      if (!mCheck.valid) return setErrorMsg(mCheck.error!);
+      const vCheck = validateNonNegativeQuantity(v, 'Volume da Solução (V)', { strictPositive: true });
+      if (!vCheck.valid) return setErrorMsg(vCheck.error!);
+
+      const calcConc = m! / (mm! * v!);
+      if (!Number.isFinite(calcConc)) {
+        return setErrorMsg('Resultado fora dos limites numéricos suportados.');
+      }
+      setResult(`${formatScientificValue(calcConc, 4)} mol/L`);
     }
   };
 
@@ -52,6 +86,7 @@ const MolarityCalc: React.FC = () => {
     setMolarMass('');
     setConcentration('');
     setResult(null);
+    setErrorMsg(null);
   };
 
   return (
@@ -97,13 +132,20 @@ const MolarityCalc: React.FC = () => {
                   </div>
                 </div>
 
-                <form className="tool-form" onSubmit={handleCalculate}>
+                <form className="tool-form" onSubmit={handleCalculate} noValidate>
 
                   {mode !== 'mass' && (
                     <div className="tool-input-group">
                       <label>Massa do Soluto (m)</label>
                       <div className="tool-input-wrapper">
-                        <input type="number" step="any" value={mass} onChange={(e) => setMass(e.target.value)} required />
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="Ex: 5.844"
+                          value={mass}
+                          onChange={handlePositiveInput(setMass)}
+                          required
+                        />
                         <span className="tool-unit">g</span>
                       </div>
                     </div>
@@ -112,7 +154,14 @@ const MolarityCalc: React.FC = () => {
                   <div className="tool-input-group">
                     <label>Massa Molar (MM)</label>
                     <div className="tool-input-wrapper">
-                      <input type="number" step="any" value={molarMass} onChange={(e) => setMolarMass(e.target.value)} required />
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="Ex: 58.44"
+                        value={molarMass}
+                        onChange={handlePositiveInput(setMolarMass)}
+                        required
+                      />
                       <span className="tool-unit">g/mol</span>
                     </div>
                   </div>
@@ -121,7 +170,14 @@ const MolarityCalc: React.FC = () => {
                     <div className="tool-input-group">
                       <label>Volume da Solução (V)</label>
                       <div className="tool-input-wrapper">
-                        <input type="number" step="any" value={volume} onChange={(e) => setVolume(e.target.value)} required />
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="Ex: 0.5"
+                          value={volume}
+                          onChange={handlePositiveInput(setVolume)}
+                          required
+                        />
                         <span className="tool-unit">L</span>
                       </div>
                     </div>
@@ -131,7 +187,14 @@ const MolarityCalc: React.FC = () => {
                     <div className="tool-input-group">
                       <label>Concentração Molar (C)</label>
                       <div className="tool-input-wrapper">
-                        <input type="number" step="any" value={concentration} onChange={(e) => setConcentration(e.target.value)} required />
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="Ex: 0.2"
+                          value={concentration}
+                          onChange={handlePositiveInput(setConcentration)}
+                          required
+                        />
                         <span className="tool-unit">mol/L</span>
                       </div>
                     </div>
@@ -146,6 +209,13 @@ const MolarityCalc: React.FC = () => {
                     </button>
                   </div>
                 </form>
+
+                {errorMsg && (
+                  <div className="tool-feedback-banner is-error" role="alert">
+                    <AlertCircle size={18} />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
 
                 {result && (
                   <div className="tool-result-box">
@@ -166,10 +236,10 @@ const MolarityCalc: React.FC = () => {
                   <strong>C = m / (MM × V)</strong>
                 </div>
                 <ul className="tool-info-list">
-                  <li><strong>C:</strong> Concentração (mol/L)</li>
-                  <li><strong>m:</strong> Massa do soluto (g)</li>
-                  <li><strong>MM:</strong> Massa molar (g/mol)</li>
-                  <li><strong>V:</strong> Volume da solução (L)</li>
+                  <li><strong>C:</strong> Concentração (mol/L) — estritamente &gt; 0</li>
+                  <li><strong>m:</strong> Massa do soluto (g) — estritamente &gt; 0</li>
+                  <li><strong>MM:</strong> Massa molar (g/mol) — estritamente &gt; 0</li>
+                  <li><strong>V:</strong> Volume da solução (L) — estritamente &gt; 0</li>
                 </ul>
               </div>
             </aside>

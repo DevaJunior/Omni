@@ -187,3 +187,34 @@ export const calcularSistemaCompleto = (params: PFuzzyRizofiltracaoParams): PFuz
 
   return { amb: r_amb, phys: r_phys, ops: r_ops, vigor, final };
 };
+
+// 5. Normalização Min–Max Pós-Processamento (sobre limites teóricos do centroide gaussiano)
+export const CENTROID_BOUNDS = {
+  amb: { min: 14.3602, max: 85.1902 },
+  phys: { min: 12.1485, max: 88.0371 },
+  ops: { min: 19.3628, max: 87.9120 },
+} as const;
+
+const normalizeMinMax = (val: number, min: number, max: number): number => {
+  if (max <= min) return 0;
+  return Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100));
+};
+
+export const normalizarResultadoMinMax = (
+  res: PFuzzyRizofiltracaoResult
+): PFuzzyRizofiltracaoResult => {
+  const ambVal = normalizeMinMax(res.amb.valor, CENTROID_BOUNDS.amb.min, CENTROID_BOUNDS.amb.max);
+  const physVal = normalizeMinMax(res.phys.valor, CENTROID_BOUNDS.phys.min, CENTROID_BOUNDS.phys.max);
+  const opsVal = normalizeMinMax(res.ops.valor, CENTROID_BOUNDS.ops.min, CENTROID_BOUNDS.ops.max);
+
+  const vigor = (ambVal + physVal) / 2;
+  const final = opsVal * (vigor / 100);
+
+  return {
+    amb: { valor: ambVal, curva: res.amb.curva },
+    phys: { valor: physVal, curva: res.phys.curva },
+    ops: { valor: opsVal, curva: res.ops.curva },
+    vigor,
+    final,
+  };
+};

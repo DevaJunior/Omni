@@ -2,14 +2,15 @@ import { useToastStore } from '../../../../../src/stores/toastStore';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Settings2, ArrowLeft, Calculator,
-  Lightbulb, FileText, Download, AlertTriangle, X, LayoutGrid,
-  TrendingUp, ChevronRight, Target, Leaf, Settings
+  Lightbulb, FileText, Download, AlertTriangle, CheckCircle2, X, LayoutGrid,
+  TrendingUp, ChevronRight, Target, Leaf, Settings, Scale
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import jsPDF from 'jspdf';
 import Papa from 'papaparse';
 import {
   calcularSistemaCompleto,
+  normalizarResultadoMinMax,
   regras_amb, regras_phys, regras_ops,
   type PFuzzyRizofiltracaoParams,
   type PFuzzyRizofiltracaoResult,
@@ -17,6 +18,26 @@ import {
 } from './engine';
 import './styles.css';
 import Footer from '../../../../menus/Footer';
+import {
+  clamp,
+  parseScientificNumber,
+  sanitizeNumericInput,
+} from '../../../../../src/utils/labValidation';
+
+const PARAM_BOUNDS: Record<
+  keyof PFuzzyRizofiltracaoParams,
+  { min: number; max: number; step: number; label: string }
+> = {
+  ph: { min: 0, max: 14, step: 0.1, label: 'pH da Água' },
+  ce: { min: 0, max: 5000, step: 10, label: 'Condutividade' },
+  luz: { min: 0, max: 2000, step: 10, label: 'Luminosidade' },
+  ft: { min: 0, max: 5, step: 0.1, label: 'Fator de Translocação (FT)' },
+  fen: { min: 0, max: 100, step: 1, label: 'Estágio Fenológico' },
+  raiz: { min: 0, max: 10, step: 0.1, label: 'Densidade Radicular' },
+  conc: { min: 0, max: 1000, step: 1, label: 'Concentração' },
+  tempo: { min: 0, max: 90, step: 1, label: 'Tempo de Retenção' },
+  bio: { min: 0, max: 100, step: 1, label: 'Biomassa Inicial' },
+};
 
 // ═══════════════════════════════════════════════════════════
 // SUB-COMPONENTES SVG
@@ -24,14 +45,15 @@ import Footer from '../../../../menus/Footer';
 
 // Gráfico de curva Gaussiana Fuzzy (compacto)
 const RangeSlider = ({ value, min, max, step, onChange }: { value: number, min: number, max: number, step: number, onChange: (val: string) => void }) => {
-  const percentage = ((value - min) / (max - min)) * 100;
+  const safeVal = clamp(value, min, max);
+  const percentage = max > min ? clamp(((safeVal - min) / (max - min)) * 100, 0, 100) : 0;
   return (
     <input
       type="range"
       min={min}
       max={max}
       step={step}
-      value={value}
+      value={safeVal}
       onChange={(e) => onChange(e.target.value)}
       className="pf-slider-range"
       style={{
@@ -204,9 +226,11 @@ const RadarChart = ({ amb, phys, ops }: { amb: number; phys: number; ops: number
 const OptimizationChart = ({
   params,
   currentTempo,
+  normalized = false,
 }: {
   params: PFuzzyRizofiltracaoParams;
   currentTempo: number;
+  normalized?: boolean;
 }) => {
   // Simulate varying tempo from 5 to 90 days with more points
   const steps = 40;
@@ -215,14 +239,16 @@ const OptimizationChart = ({
   for (let i = 0; i <= steps; i++) {
     const t = 5 + (85 * i) / steps;
     const simParams = { ...params, tempo: t };
-    const r = calcularSistemaCompleto(simParams);
+    const raw = calcularSistemaCompleto(simParams);
+    const r = normalized ? normalizarResultadoMinMax(raw) : raw;
     points.push({ tempo: t, eff: r.final });
   }
 
   // Find optimal and current
+  const safeTempo = clamp(currentTempo, 5, 90);
   const optimal = points.reduce((best, p) => (p.eff > best.eff ? p : best), points[0]);
   const currentEff = points.reduce((closest, p) =>
-    Math.abs(p.tempo - currentTempo) < Math.abs(closest.tempo - currentTempo) ? p : closest, points[0]).eff;
+    Math.abs(p.tempo - safeTempo) < Math.abs(closest.tempo - safeTempo) ? p : closest, points[0]).eff;
 
   // SVG dimensions - wide rectangle, taller height
   const padL = 40, padR = 25, padT = 40, padB = 30;
@@ -261,7 +287,7 @@ const OptimizationChart = ({
 
   const areaPath = linePath + ` L${padL + w},${padT + h} L${padL},${padT + h} Z`;
 
-  const currentSvg = toSvg(currentTempo, currentEff);
+  const currentSvg = toSvg(safeTempo, currentEff);
   const optSvg = toSvg(optimal.tempo, optimal.eff);
 
   // Y-axis ticks
@@ -549,6 +575,12 @@ const PFuzzyRizofiltracao: React.FC = () => {
     conc: 120, tempo: 45, bio: 60,
   });
 
+  const [inputTexts, setInputTexts] = useState<Record<keyof PFuzzyRizofiltracaoParams, string>>({
+    ph: '6.5', ce: '1200', luz: '900',
+    ft: '2.5', fen: '60', raiz: '8',
+    conc: '120', tempo: '45', bio: '60',
+  });
+
   const [result, setResult] = useState<PFuzzyRizofiltracaoResult | null>({
     amb: { valor: 0, curva: new Array(201).fill(0) },
     phys: { valor: 0, curva: new Array(201).fill(0) },
@@ -559,11 +591,40 @@ const PFuzzyRizofiltracao: React.FC = () => {
   const [showModal, setShowModal] = useState(false);
   const [hasRun, setHasRun] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isNormalized, setIsNormalized] = useState(false);
+
+  const displayResult = useMemo(() => {
+    if (!result) return null;
+    return isNormalized ? normalizarResultadoMinMax(result) : result;
+  }, [result, isNormalized]);
+
+  const getSanitizedParams = (): PFuzzyRizofiltracaoParams => {
+    const next = { ...params };
+    (Object.keys(PARAM_BOUNDS) as (keyof PFuzzyRizofiltracaoParams)[]).forEach((key) => {
+      const { min, max } = PARAM_BOUNDS[key];
+      next[key] = clamp(next[key], min, max);
+    });
+    return next;
+  };
 
   const handleCalculate = () => {
+    const safeParams = getSanitizedParams();
+    setParams(safeParams);
+    setInputTexts({
+      ph: String(safeParams.ph),
+      ce: String(safeParams.ce),
+      luz: String(safeParams.luz),
+      ft: String(safeParams.ft),
+      fen: String(safeParams.fen),
+      raiz: String(safeParams.raiz),
+      conc: String(safeParams.conc),
+      tempo: String(safeParams.tempo),
+      bio: String(safeParams.bio),
+    });
+
     setIsProcessing(true);
     setTimeout(() => {
-      const res = calcularSistemaCompleto(params);
+      const res = calcularSistemaCompleto(safeParams);
       setResult(res);
       setHasRun(true);
       setIsProcessing(false);
@@ -576,26 +637,67 @@ const PFuzzyRizofiltracao: React.FC = () => {
     }
   }, []);
 
-  const updateParam = (key: keyof PFuzzyRizofiltracaoParams, val: string) => {
-    setParams((prev) => ({ ...prev, [key]: parseFloat(val) }));
+  const updateFromSlider = (key: keyof PFuzzyRizofiltracaoParams, val: string) => {
+    const { min, max } = PARAM_BOUNDS[key];
+    const parsed = parseScientificNumber(val);
+    if (parsed === null) return;
+    const bounded = clamp(parsed, min, max);
+    setParams((prev) => ({ ...prev, [key]: bounded }));
+    setInputTexts((prev) => ({ ...prev, [key]: String(bounded) }));
+  };
+
+  const updateFromInput = (key: keyof PFuzzyRizofiltracaoParams, raw: string) => {
+    const { min, max, step } = PARAM_BOUNDS[key];
+    const allowDecimal = step < 1;
+    const sanitized = sanitizeNumericInput(raw, { allowNegative: false, allowDecimal });
+    setInputTexts((prev) => ({ ...prev, [key]: sanitized }));
+
+    const parsed = parseScientificNumber(sanitized);
+    if (parsed !== null && parsed >= min && parsed <= max) {
+      setParams((prev) => ({ ...prev, [key]: parsed }));
+    }
+  };
+
+  const commitParamInput = (key: keyof PFuzzyRizofiltracaoParams) => {
+    const { min, max, label } = PARAM_BOUNDS[key];
+    const parsed = parseScientificNumber(inputTexts[key]);
+
+    if (parsed === null) {
+      setInputTexts((prev) => ({ ...prev, [key]: String(params[key]) }));
+      return;
+    }
+
+    if (parsed < min || parsed > max) {
+      const bounded = clamp(parsed, min, max);
+      setParams((prev) => ({ ...prev, [key]: bounded }));
+      setInputTexts((prev) => ({ ...prev, [key]: String(bounded) }));
+      addToast(`${label} ajustado para a faixa calibrada do modelo (${min} a ${max}).`, 'info');
+      return;
+    }
+
+    setParams((prev) => ({ ...prev, [key]: parsed }));
+    setInputTexts((prev) => ({ ...prev, [key]: String(parsed) }));
   };
 
   // Diagnóstico: encontrar fator limitante
   const diagnostic = useMemo(() => {
-    if (!result) return null;
+    if (!displayResult) return null;
 
     const modules = [
-      { name: 'Vigor Ambiental', value: result.amb.valor },
-      { name: 'Vigor Biológico', value: result.phys.valor },
-      { name: 'Performance Op.', value: result.ops.valor },
+      { name: 'Vigor Ambiental', value: displayResult.amb.valor },
+      { name: 'Vigor Biológico', value: displayResult.phys.valor },
+      { name: 'Performance Op.', value: displayResult.ops.valor },
     ];
 
     const weakest = modules.reduce((min, m) => (m.value < min.value ? m : min), modules[0]);
     const strongest = modules.reduce((max, m) => (m.value > max.value ? m : max), modules[0]);
     const diff = weakest.value - strongest.value;
+    const isAllOptimal = weakest.value >= 75;
 
     let action = '';
-    if (weakest.name === 'Vigor Biológico') {
+    if (isAllOptimal) {
+      action = 'Manter condições atuais de operação e monitoramento contínuo.';
+    } else if (weakest.name === 'Vigor Biológico') {
       action = 'Substituir espécimes botânicos ou revisar tempo de aclimatação.';
     } else if (weakest.name === 'Vigor Ambiental') {
       action = 'Ajustar pH e condutividade elétrica do efluente de entrada.';
@@ -605,8 +707,16 @@ const PFuzzyRizofiltracao: React.FC = () => {
 
     const severity = weakest.value < 30 ? 'critical' : weakest.value < 60 ? '' : 'good';
 
-    return { weakest, diff, action, severity, label: result.final >= 70 ? 'Sistema Otimizado' : 'Diagnóstico Crítico' };
-  }, [result]);
+    return {
+      weakest,
+      diff,
+      action,
+      severity,
+      isAllOptimal,
+      factorLabel: isAllOptimal ? 'EQUILÍBRIO GERAL' : 'FATOR LIMITANTE',
+      label: isAllOptimal || displayResult.final >= 70 ? 'Sistema Otimizado' : 'Diagnóstico Crítico',
+    };
+  }, [displayResult]);
 
   // Gerador de insight
   const generateInsight = (res: PFuzzyRizofiltracaoResult): string => {
@@ -631,7 +741,7 @@ const PFuzzyRizofiltracao: React.FC = () => {
     insight += '\n\n';
 
     if (res.ops.valor >= 75) {
-      insight += `A performance de engenharia é regular (${res.ops.valor.toFixed(1)}%). `;
+      insight += `A performance de engenharia é ótima (${res.ops.valor.toFixed(1)}%). `;
     } else if (res.ops.valor >= 45) {
       insight += `A performance de engenharia é regular (${res.ops.valor.toFixed(1)}%). Sugerimos reajustar o tempo de retenção em biorreator para maximizar a extração, contanto que o material biológico seja restaurado.`;
     } else {
@@ -643,10 +753,16 @@ const PFuzzyRizofiltracao: React.FC = () => {
 
   // PDF export
   const exportPDF = () => {
-    if (!result) return;
+    if (!displayResult) return;
     const doc = new jsPDF();
     doc.setFontSize(16);
     doc.text('Relatório P-Fuzzy Omni - Fitorremediação (Pb)', 20, 20);
+    doc.setFontSize(10);
+    doc.text(
+      `Escala de exibição: ${isNormalized ? 'Relativa Min-Max (0-100%)' : 'Real (Centroide Gaussiano)'}`,
+      20,
+      28
+    );
     doc.setFontSize(12);
     doc.text('1. Módulo Ambiente (Físico-Química)', 20, 40);
     doc.text(`pH: ${params.ph.toFixed(1)} | CE: ${params.ce} µS/cm | Luz: ${params.luz} PPFD`, 30, 50);
@@ -655,20 +771,24 @@ const PFuzzyRizofiltracao: React.FC = () => {
     doc.text('3. Módulo Operacional (Performance de Carga)', 20, 90);
     doc.text(`Conc (Pb): ${params.conc} mg/L | Tempo: ${params.tempo} dias | Biomassa: ${params.bio} g`, 30, 100);
     doc.setFontSize(14);
-    doc.text(`Vigor Biológico do Sistema: ${result.vigor.toFixed(1)}%`, 20, 120);
-    doc.text(`Eficiência Global P-Fuzzy: ${result.final.toFixed(2)}%`, 20, 130);
+    doc.text(`Vigor Biológico do Sistema: ${displayResult.vigor.toFixed(1)}%`, 20, 120);
+    doc.text(`Eficiência Global P-Fuzzy: ${displayResult.final.toFixed(2)}%`, 20, 130);
     doc.save('relatorio-pfuzzy-pb.pdf');
     addToast('Relatório PDF exportado com sucesso', 'success');
   };
 
   // CSV export
   const exportCSV = () => {
-    if (!result) return;
+    if (!displayResult) return;
     const data = [{
+      Escala: isNormalized ? 'Relativa_MinMax_0_100' : 'Real_Centroide',
       pH: params.ph, CE: params.ce, Luz: params.luz,
       FT: params.ft, Fenologia: params.fen, Raiz: params.raiz,
       Concentracao_Pb: params.conc, Tempo: params.tempo, Biomassa: params.bio,
-      Vigor: result.vigor.toFixed(2), EficienciaGlobal: result.final.toFixed(2),
+      AdequacaoAmb: displayResult.amb.valor.toFixed(2),
+      PotencialBiol: displayResult.phys.valor.toFixed(2),
+      PerformanceOp: displayResult.ops.valor.toFixed(2),
+      Vigor: displayResult.vigor.toFixed(2), EficienciaGlobal: displayResult.final.toFixed(2),
     }];
     const csv = Papa.unparse(data);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -698,7 +818,7 @@ const PFuzzyRizofiltracao: React.FC = () => {
                 <ArrowLeft size={18} />
               </button>
               <h1>
-                <Settings2 size={22} /> Motor Hierárquico P-Fuzzy
+                <Settings2 size={22} /> HFS-Rizo
               </h1>
             </div>
             <div className="pf-topbar-right">
@@ -754,30 +874,30 @@ const PFuzzyRizofiltracao: React.FC = () => {
                   <div className="pf-slider-label">
                     <span>pH da Água</span>
                     <div className="pf-slider-input-wrapper">
-                      <input type="number" className="pf-slider-input" value={params.ph} step="0.1" onChange={(e) => updateParam('ph', e.target.value)} />
+                      <input type="text" inputMode="decimal" className="pf-slider-input" value={inputTexts.ph} onChange={(e) => updateFromInput('ph', e.target.value)} onBlur={() => commitParamInput('ph')} title="Faixa calibrada: 0 a 14" />
                     </div>
                   </div>
-                  <RangeSlider min={0} max={14} step={0.1} value={params.ph} onChange={(val) => updateParam('ph', val)} />
+                  <RangeSlider min={0} max={14} step={0.1} value={params.ph} onChange={(val) => updateFromSlider('ph', val)} />
                 </div>
                 <div className="pf-slider-group">
                   <div className="pf-slider-label">
                     <span>Condutividade</span>
                     <div className="pf-slider-input-wrapper">
-                      <input type="number" className="pf-slider-input" value={params.ce} step="10" onChange={(e) => updateParam('ce', e.target.value)} />
+                      <input type="text" inputMode="numeric" className="pf-slider-input" value={inputTexts.ce} onChange={(e) => updateFromInput('ce', e.target.value)} onBlur={() => commitParamInput('ce')} title="Faixa calibrada: 0 a 5000 µS" />
                       <span className="pf-slider-unit">µS</span>
                     </div>
                   </div>
-                  <RangeSlider min={0} max={5000} step={10} value={params.ce} onChange={(val) => updateParam('ce', val)} />
+                  <RangeSlider min={0} max={5000} step={10} value={params.ce} onChange={(val) => updateFromSlider('ce', val)} />
                 </div>
                 <div className="pf-slider-group">
                   <div className="pf-slider-label">
                     <span>Luminosidade</span>
                     <div className="pf-slider-input-wrapper">
-                      <input type="number" className="pf-slider-input" value={params.luz} step="10" onChange={(e) => updateParam('luz', e.target.value)} />
-                      <span className="pf-slider-unit">lx</span>
+                      <input type="text" inputMode="numeric" className="pf-slider-input" value={inputTexts.luz} onChange={(e) => updateFromInput('luz', e.target.value)} onBlur={() => commitParamInput('luz')} title="Faixa calibrada: 0 a 2000 PPFD" />
+                      <span className="pf-slider-unit">PPFD</span>
                     </div>
                   </div>
-                  <RangeSlider min={0} max={2000} step={10} value={params.luz} onChange={(val) => updateParam('luz', val)} />
+                  <RangeSlider min={0} max={2000} step={10} value={params.luz} onChange={(val) => updateFromSlider('luz', val)} />
                 </div>
               </div>
 
@@ -788,29 +908,29 @@ const PFuzzyRizofiltracao: React.FC = () => {
                   <div className="pf-slider-label">
                     <span>FT</span>
                     <div className="pf-slider-input-wrapper">
-                      <input type="number" className="pf-slider-input" value={params.ft} step="0.1" onChange={(e) => updateParam('ft', e.target.value)} />
+                      <input type="text" inputMode="decimal" className="pf-slider-input" value={inputTexts.ft} onChange={(e) => updateFromInput('ft', e.target.value)} onBlur={() => commitParamInput('ft')} title="Faixa calibrada: 0 a 5" />
                     </div>
                   </div>
-                  <RangeSlider min={0} max={5} step={0.1} value={params.ft} onChange={(val) => updateParam('ft', val)} />
+                  <RangeSlider min={0} max={5} step={0.1} value={params.ft} onChange={(val) => updateFromSlider('ft', val)} />
                 </div>
                 <div className="pf-slider-group">
                   <div className="pf-slider-label">
                     <span>Estágio Fenológico</span>
                     <div className="pf-slider-input-wrapper">
-                      <input type="number" className="pf-slider-input" value={params.fen} step="1" onChange={(e) => updateParam('fen', e.target.value)} />
+                      <input type="text" inputMode="numeric" className="pf-slider-input" value={inputTexts.fen} onChange={(e) => updateFromInput('fen', e.target.value)} onBlur={() => commitParamInput('fen')} title="Faixa calibrada: 0 a 100%" />
                       <span className="pf-slider-unit">%</span>
                     </div>
                   </div>
-                  <RangeSlider min={0} max={100} step={1} value={params.fen} onChange={(val) => updateParam('fen', val)} />
+                  <RangeSlider min={0} max={100} step={1} value={params.fen} onChange={(val) => updateFromSlider('fen', val)} />
                 </div>
                 <div className="pf-slider-group">
                   <div className="pf-slider-label">
                     <span>Den. Radicular</span>
                     <div className="pf-slider-input-wrapper">
-                      <input type="number" className="pf-slider-input" value={params.raiz} step="0.1" onChange={(e) => updateParam('raiz', e.target.value)} />
+                      <input type="text" inputMode="decimal" className="pf-slider-input" value={inputTexts.raiz} onChange={(e) => updateFromInput('raiz', e.target.value)} onBlur={() => commitParamInput('raiz')} title="Faixa calibrada: 0 a 10" />
                     </div>
                   </div>
-                  <RangeSlider min={0} max={10} step={0.1} value={params.raiz} onChange={(val) => updateParam('raiz', val)} />
+                  <RangeSlider min={0} max={10} step={0.1} value={params.raiz} onChange={(val) => updateFromSlider('raiz', val)} />
                 </div>
               </div>
 
@@ -821,37 +941,37 @@ const PFuzzyRizofiltracao: React.FC = () => {
                   <div className="pf-slider-label">
                     <span>Concentração</span>
                     <div className="pf-slider-input-wrapper">
-                      <input type="number" className="pf-slider-input" value={params.conc} step="1" onChange={(e) => updateParam('conc', e.target.value)} />
+                      <input type="text" inputMode="numeric" className="pf-slider-input" value={inputTexts.conc} onChange={(e) => updateFromInput('conc', e.target.value)} onBlur={() => commitParamInput('conc')} title="Faixa calibrada: 0 a 1000 mg/L" />
                       <span className="pf-slider-unit">mg/L</span>
                     </div>
                   </div>
-                  <RangeSlider min={0} max={1000} step={1} value={params.conc} onChange={(val) => updateParam('conc', val)} />
+                  <RangeSlider min={0} max={1000} step={1} value={params.conc} onChange={(val) => updateFromSlider('conc', val)} />
                 </div>
                 <div className="pf-slider-group">
                   <div className="pf-slider-label">
                     <span>Tempo Retenção</span>
                     <div className="pf-slider-input-wrapper">
-                      <input type="number" className="pf-slider-input" value={params.tempo} step="1" onChange={(e) => updateParam('tempo', e.target.value)} />
+                      <input type="text" inputMode="numeric" className="pf-slider-input" value={inputTexts.tempo} onChange={(e) => updateFromInput('tempo', e.target.value)} onBlur={() => commitParamInput('tempo')} title="Faixa calibrada: 0 a 90 dias" />
                       <span className="pf-slider-unit">d</span>
                     </div>
                   </div>
-                  <RangeSlider min={0} max={90} step={1} value={params.tempo} onChange={(val) => updateParam('tempo', val)} />
+                  <RangeSlider min={0} max={90} step={1} value={params.tempo} onChange={(val) => updateFromSlider('tempo', val)} />
                 </div>
                 <div className="pf-slider-group">
                   <div className="pf-slider-label">
                     <span>Biomassa Inicial</span>
                     <div className="pf-slider-input-wrapper">
-                      <input type="number" className="pf-slider-input" value={params.bio} step="1" onChange={(e) => updateParam('bio', e.target.value)} />
+                      <input type="text" inputMode="numeric" className="pf-slider-input" value={inputTexts.bio} onChange={(e) => updateFromInput('bio', e.target.value)} onBlur={() => commitParamInput('bio')} title="Faixa calibrada: 0 a 100 g" />
                       <span className="pf-slider-unit">g</span>
                     </div>
                   </div>
-                  <RangeSlider min={0} max={100} step={1} value={params.bio} onChange={(val) => updateParam('bio', val)} />
+                  <RangeSlider min={0} max={100} step={1} value={params.bio} onChange={(val) => updateFromSlider('bio', val)} />
                 </div>
               </div>
             </div>
 
             {/* ═══ CONTENT AREA ═══ */}
-            {result && (
+            {result && displayResult && (
               <div style={{ position: 'relative', width: '100%' }}>
                 {isProcessing && (
                   <div className="pf-processing-overlay">
@@ -862,16 +982,36 @@ const PFuzzyRizofiltracao: React.FC = () => {
                 )}
                 <div className={`pf-content ${isProcessing ? 'blur' : ''}`}>
 
-                {/* ROW 1: Performance + Equilíbrio + Diagnóstico */}
+                {/* ROW 1: Eficiência Global + Equilíbrio + Diagnóstico */}
                 <div className="pf-row-top">
-                  {/* Performance Atual */}
+                  {/* Eficiência Global */}
                   <div className="pf-card">
-                    <div className="pf-card-title">Performance Atual</div>
-                    <div className="pf-card-subtitle">Métrica agregada P-Fuzzy</div>
+                    <div className="pf-card-header-row">
+                      <div>
+                        <div className="pf-card-title">Eficiência Global</div>
+                        <div className="pf-card-subtitle">
+                          {isNormalized ? 'Escala relativa Min–Max (0–100%)' : 'Métrica agregada P-Fuzzy'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`pf-norm-toggle ${isNormalized ? 'active' : ''}`}
+                        onClick={() => setIsNormalized((prev) => !prev)}
+                        title={
+                          isNormalized
+                            ? 'Escala relativa Min–Max (0–100%) ativa. Clique para voltar à escala real do centroide.'
+                            : 'Alternar para escala relativa Min–Max (0–100%) sobre os limites teóricos do centroide'
+                        }
+                        aria-pressed={isNormalized}
+                        aria-label="Alternar normalização Min-Max"
+                      >
+                        <Scale size={15} />
+                      </button>
+                    </div>
                     <div className="pf-donut-wrap">
                       <DonutChart
-                        value={result.final}
-                        color={result.final >= 70 ? '#10b981' : result.final >= 40 ? '#f59e0b' : '#ef4444'}
+                        value={displayResult.final}
+                        color={displayResult.final >= 70 ? '#10b981' : displayResult.final >= 40 ? '#f59e0b' : '#ef4444'}
                       />
                     </div>
                   </div>
@@ -881,9 +1021,9 @@ const PFuzzyRizofiltracao: React.FC = () => {
                     <div className="pf-card-title">Equilíbrio do Sistema</div>
                     <div className="pf-card-subtitle">Intersecção de módulos</div>
                     <RadarChart
-                      amb={result.amb.valor}
-                      phys={result.phys.valor}
-                      ops={result.ops.valor}
+                      amb={displayResult.amb.valor}
+                      phys={displayResult.phys.valor}
+                      ops={displayResult.ops.valor}
                     />
                   </div>
 
@@ -895,12 +1035,19 @@ const PFuzzyRizofiltracao: React.FC = () => {
                       </div>
                       <div>
                         <div className="pf-diagnostic-header">
-                          <AlertTriangle size={18} /> {diagnostic.label}
+                          {diagnostic.isAllOptimal ? <CheckCircle2 size={18} /> : <AlertTriangle size={18} />}{' '}
+                          {diagnostic.label}
                         </div>
-                        <div className="pf-diagnostic-factor-label">FATOR LIMITANTE</div>
+                        <div className="pf-diagnostic-factor-label">{diagnostic.factorLabel}</div>
                         <div className="pf-diagnostic-factor-name">
-                          {diagnostic.weakest.name}{' '}
-                          <span>({diagnostic.diff.toFixed(1)}%)</span>
+                          {diagnostic.isAllOptimal ? (
+                            'Condição Ótima'
+                          ) : (
+                            <>
+                              {diagnostic.weakest.name}{' '}
+                              <span>({diagnostic.diff.toFixed(1)}%)</span>
+                            </>
+                          )}
                         </div>
                         <div className="pf-diagnostic-action-label">AÇÃO SUGERIDA</div>
                         <div className="pf-diagnostic-action-text">{diagnostic.action}</div>
@@ -917,21 +1064,21 @@ const PFuzzyRizofiltracao: React.FC = () => {
                   <div className="pf-module-card">
                     <div className="pf-module-header">
                       <span className="pf-module-title">Mod A: Adequação Amb.</span>
-                      <span className="pf-module-badge amb">{result.amb.valor.toFixed(1)}%</span>
+                      <span className="pf-module-badge amb">{displayResult.amb.valor.toFixed(1)}%</span>
                     </div>
                     <FuzzyPlot curva={result.amb.curva} valor={result.amb.valor} color="#06b6d4" />
                   </div>
                   <div className="pf-module-card">
                     <div className="pf-module-header">
                       <span className="pf-module-title">Mod B: Potencial Biol.</span>
-                      <span className="pf-module-badge phys">{result.phys.valor.toFixed(1)}%</span>
+                      <span className="pf-module-badge phys">{displayResult.phys.valor.toFixed(1)}%</span>
                     </div>
                     <FuzzyPlot curva={result.phys.curva} valor={result.phys.valor} color="#22c55e" />
                   </div>
                   <div className="pf-module-card">
                     <div className="pf-module-header">
                       <span className="pf-module-title">Mod C: Performance Op.</span>
-                      <span className="pf-module-badge ops">{result.ops.valor.toFixed(1)}%</span>
+                      <span className="pf-module-badge ops">{displayResult.ops.valor.toFixed(1)}%</span>
                     </div>
                     <FuzzyPlot curva={result.ops.curva} valor={result.ops.valor} color="#f59e0b" />
                   </div>
@@ -949,7 +1096,7 @@ const PFuzzyRizofiltracao: React.FC = () => {
                     <p className="pf-optim-desc">
                       Simulação da eficiência baseada na curva de saturação do sistema.
                     </p>
-                    <OptimizationChart params={params} currentTempo={params.tempo} />
+                    <OptimizationChart params={params} currentTempo={params.tempo} normalized={isNormalized} />
                   </div>
 
                   {/* Interpretação Especialista */}
@@ -959,7 +1106,7 @@ const PFuzzyRizofiltracao: React.FC = () => {
                       <h3>Interpretação do Sistema Especialista</h3>
                     </div>
                     <p className="pf-insight-text">
-                      {hasRun ? generateInsight(result) : 'Aguardando processamento dos dados. Clique em "Processar Dados" para visualizar as interpretações e recomendações do sistema.'}
+                      {hasRun ? generateInsight(displayResult) : 'Aguardando processamento dos dados. Clique em "Processar Dados" para visualizar as interpretações e recomendações do sistema.'}
                     </p>
                   </div>
                 </div>

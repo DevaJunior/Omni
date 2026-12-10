@@ -1,5 +1,6 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
+import math
 import numpy as np
 import skfuzzy as fuzz
 from skfuzzy import control as ctrl
@@ -73,18 +74,31 @@ def process_fuzzy_logic(ph_val, conc_val, bio_val):
 @app.route('/api/analyze-fuzzy', methods=['POST'])
 def analyze_fuzzy():
     try:
-        data = request.get_json()
-        
-        # Extração dos dados enviados pelo Fetch
-        ph = float(data.get('ph', 7.0))
-        concentration = float(data.get('concentration', 0.0))
-        biomass = float(data.get('biomass', 0.0))
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "Corpo JSON inválido ou ausente."}), 400
 
-        # Processamento
+        def parse_bounded(key, default, min_val, max_val, label):
+            raw = data.get(key, default)
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                raise ValueError(f"{label} deve ser um valor numérico válido.")
+            if not math.isfinite(val):
+                raise ValueError(f"{label} deve ser um número finito.")
+            if val < min_val or val > max_val:
+                raise ValueError(f"{label} fora da faixa calibrada ({min_val} a {max_val}).")
+            return val
+
+        ph = parse_bounded('ph', 7.0, 0.0, 14.0, 'pH')
+        concentration = parse_bounded('concentration', 0.0, 0.0, 100.0, 'Concentração')
+        biomass = parse_bounded('biomass', 0.0, 0.0, 50.0, 'Biomassa')
+
         result = process_fuzzy_logic(ph, concentration, biomass)
-        
         return jsonify(result), 200
-        
+
+    except ValueError as ve:
+        return jsonify({"error": str(ve)}), 400
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
