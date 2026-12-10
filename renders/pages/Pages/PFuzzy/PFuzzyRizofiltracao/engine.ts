@@ -107,19 +107,19 @@ export const regras_ops: Rule[] = [
   { in1: "Média", in2: "Curto", in3: "Grande", out: "B", prob: 1.00 },
   { in1: "Média", in2: "Médio", in3: "Pequena", out: "R", prob: 1.00 },
   { in1: "Média", in2: "Médio", in3: "Média", out: "RG", prob: 1.00 },
-  { in1: "Média", in2: "Médio", in3: "Grande", out: "B", prob: 1.00 },
+  { in1: "Média", in2: "Médio", in3: "Grande", out: "B", prob: 0.85 },
   { in1: "Média", in2: "Longo", in3: "Pequena", out: "R", prob: 1.00 },
-  { in1: "Média", in2: "Longo", in3: "Média", out: "RG", prob: 1.00 },
-  { in1: "Média", in2: "Longo", in3: "Grande", out: "B", prob: 1.00 },
+  { in1: "Média", in2: "Longo", in3: "Média", out: "RG", prob: 0.80 },
+  { in1: "Média", in2: "Longo", in3: "Grande", out: "RG", prob: 1.00 },
   { in1: "Alta", in2: "Curto", in3: "Pequena", out: "R", prob: 1.00 },
   { in1: "Alta", in2: "Curto", in3: "Média", out: "RG", prob: 0.80 },
-  { in1: "Alta", in2: "Curto", in3: "Grande", out: "B", prob: 0.30 },
+  { in1: "Alta", in2: "Curto", in3: "Grande", out: "B", prob: 0.45 },
   { in1: "Alta", in2: "Médio", in3: "Pequena", out: "R", prob: 1.00 },
-  { in1: "Alta", in2: "Médio", in3: "Média", out: "RG", prob: 0.80 },
-  { in1: "Alta", in2: "Médio", in3: "Grande", out: "B", prob: 0.30 },
+  { in1: "Alta", in2: "Médio", in3: "Média", out: "RG", prob: 0.65 },
+  { in1: "Alta", in2: "Médio", in3: "Grande", out: "RG", prob: 0.75 },
   { in1: "Alta", in2: "Longo", in3: "Pequena", out: "R", prob: 1.00 },
-  { in1: "Alta", in2: "Longo", in3: "Média", out: "RG", prob: 0.80 },
-  { in1: "Alta", in2: "Longo", in3: "Grande", out: "B", prob: 0.30 },
+  { in1: "Alta", in2: "Longo", in3: "Média", out: "R", prob: 0.90 },
+  { in1: "Alta", in2: "Longo", in3: "Grande", out: "R", prob: 0.80 },
 ];
 
 // 3. Função de Inferência Gaussiana (Implicação de Larsen - Produto)
@@ -192,7 +192,7 @@ export const calcularSistemaCompleto = (params: PFuzzyRizofiltracaoParams): PFuz
 export const CENTROID_BOUNDS = {
   amb: { min: 14.3602, max: 85.1902 },
   phys: { min: 12.1485, max: 88.0371 },
-  ops: { min: 19.3628, max: 87.9120 },
+  ops: { min: 19.2224, max: 87.9120 },
 } as const;
 
 const normalizeMinMax = (val: number, min: number, max: number): number => {
